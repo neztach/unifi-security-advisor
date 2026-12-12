@@ -10,13 +10,23 @@ Pre-1.0, version numbers reflect feature milestones, not stability guarantees.
 
 ## [Unreleased]
 
+### Findings
+- Match known advisories to the correct per-model CVE set and keep the vendor-listed affected and first-fixed boundaries separately. Bulletin 064 applies only CVE-2026-34909 to original Express; Express 4.0.13 and earlier are affected and 4.0.14 is fixed. Versions between published affected/fixed boundaries remain unknown instead of being guessed from semver.
+- Add regression coverage for the Express 4.0.14 fixed release and its single applicable CVE.
+
+### Maintenance
+- Add a read-only Ubiquiti Security RSS discovery proof of concept. It lists bulletin revisions, CVE references, content hashes, and linked release notes independently of KEV, while leaving scope and affected-version decisions to human review.
+- Extract CVE references from visible bulletin text rather than HTML link attributes, and preserve official UISP release-note links through a narrow host allowlist.
+
 ### Security
 - **Saved API keys no longer reach the page.** The desktop page could read any stored key back out of the keychain. Keys are now read and used only by the Rust backend; the page can forget a key, list saved accounts, and see the last four characters of a key (now shown next to each saved key).
 - **A key is only ever sent to the controller it belongs to.** Each saved key is bound to the controller (or Site Manager) its account name describes, and the backend takes the key from the keychain itself. Requests to any other host are refused, plain-http controller addresses are rejected, and redirects are no longer followed (a redirect could previously carry the `X-API-KEY` header to another host).
 - **The page can no longer read or write arbitrary files.** Report export and backup import now open the native save/open dialog from the backend and act only on the file you pick.
 - **The page can no longer run arbitrary SQL.** The SQL plugin let the page open a database at any path and run any statement (including `ATTACH`, which writes a file anywhere). History now lives in a backend-owned database with a fixed set of statements. Existing history carries over (same file).
 - **Strict content security policy.** The webview previously ran with none. Scripts now load only from the app itself (its two inline bootstrap scripts are hashed at build time), styles only from the app, and the page cannot connect to any network host directly.
-- **Local controllers: the key is only sent to the certificate it was first validated against.** Consoles use self-signed certificates, so the app used to accept any certificate from a local controller, and anyone on a hostile LAN could pose as the console and collect the key. Now, the first time a key validates against a local controller, the app saves the SHA-256 fingerprint of the console's certificate, and on every later connection the TLS handshake fails before the key is sent unless the console presents that same certificate. The fingerprint is shown after validation so you can compare it with the console. If the certificate changes (for example after a console reset), the connect page shows the saved and new fingerprints, and the new one is trusted only after you confirm in a system dialog that shows both. Site Manager (`api.ui.com`) keeps normal certificate verification.
+- **Local controller first use now asks before sending the key.** A keyless TLS probe obtains the console's SHA-256 certificate fingerprint and displays it in a native trust prompt. Only after confirmation does the app store the pin and make the authenticated request; the request path also refuses to send a local API key without an approved pin. Compare the fingerprint with the controller's certificate details when available, since a user who blindly trusts an intercepted first-use certificate could still approve an impostor. Later certificate changes are refused before request bytes are sent; replacing a pin still requires a native dialog showing both fingerprints. Site Manager (`api.ui.com`) keeps normal certificate verification.
+- **Bounded backup parsing.** User-selected archives are capped before reading and during decompression; per-entry BSON reads share an aggregate budget, TAR offset arithmetic is checked, and malformed signed BSON lengths cannot wrap into out-of-bounds slices.
+- **Safe empty credential enumeration.** Windows Credential Manager results are checked for zero count and null pointers before Rust constructs a slice.
 - **Trimmed page permissions** to the core set, the updater, and restart. Dialogs, the database, and opening the key-minting page in your browser are backend commands now.
 
 ### Releases

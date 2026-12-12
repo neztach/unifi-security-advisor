@@ -17,13 +17,13 @@ const testAdvisory: Advisory = {
   severity: 'critical',
   cves: ['CVE-0000-00001'],
   cisaKev: true,
-  affectedModels: { 'UDM-TEST': { vulnerableThrough: '5.0.16' } },
+  affectedModels: { 'UDM-TEST': { affectedThrough: '5.0.16', fixedFrom: '5.1.12' } },
   recommendation: 'Update immediately.',
   advisoryUrl: 'https://example.com/advisory',
 };
 
 describe('findKnownAdvisories', () => {
-  it('emits a gap finding when a matched device version is at or below vulnerableThrough', () => {
+  it('emits a gap finding when a matched device version is inside the vendor-listed affected range', () => {
     const s = site({ devices: [{ model: 'UDM-Test', name: 'Gateway', version: '5.0.16' }] });
     const findings = findKnownAdvisories(s, 'home_office', [testAdvisory]);
     expect(findings).toHaveLength(1);
@@ -38,10 +38,17 @@ describe('findKnownAdvisories', () => {
     expect(findings[0]).toMatchObject({ status: 'unknown', severity: 'critical' });
   });
 
-  it('emits no finding when the device version is above vulnerableThrough (accepted false-negative)', () => {
-    const s = site({ devices: [{ model: 'UDM-Test', name: 'Gateway', version: '5.0.17' }] });
+  it('does not label the first fixed release vulnerable', () => {
+    const s = site({ devices: [{ model: 'UDM-Test', name: 'Gateway', version: '5.1.12' }] });
     const findings = findKnownAdvisories(s, 'home_office', [testAdvisory]);
     expect(findings).toHaveLength(0);
+  });
+
+  it('reports a gap as unknown when the vendor affected and fixed ranges leave it unclassified', () => {
+    const s = site({ devices: [{ model: 'UDM-Test', name: 'Gateway', version: '5.1.8' }] });
+    const [finding] = findKnownAdvisories(s, 'home_office', [testAdvisory]);
+    expect(finding?.status).toBe('unknown');
+    expect((finding?.evidence['devices'] as Array<{ state: string }>)[0]?.state).toBe('unknown');
   });
 
   it('emits no finding when no device matches the advisory model', () => {
@@ -58,6 +65,23 @@ describe('findKnownAdvisories', () => {
     const findings = findKnownAdvisories(s, 'home_office', [testAdvisory]);
     expect(findings).toHaveLength(1);
     expect((findings[0]!.evidence['devices'] as unknown[])).toHaveLength(2);
+  });
+
+  it('limits Express to CVE-2026-34909 and excludes the fixed 4.0.14 release', () => {
+    const expressAdvisory = {
+      ...testAdvisory,
+      cves: ['CVE-2026-34908', 'CVE-2026-34909', 'CVE-2026-34910'],
+      affectedModels: {
+        EXPRESS: { affectedThrough: '4.0.13', fixedFrom: '4.0.14', cves: ['CVE-2026-34909'] },
+      },
+    };
+    const patched = site({ devices: [{ model: 'EXPRESS', name: 'Home Express', version: '4.0.14' }] });
+    expect(findKnownAdvisories(patched, 'home_office', [expressAdvisory])).toHaveLength(0);
+
+    const affected = site({ devices: [{ model: 'EXPRESS', name: 'Home Express', version: '4.0.13' }] });
+    const [finding] = findKnownAdvisories(affected, 'home_office', [expressAdvisory]);
+    expect(finding?.status).toBe('gap');
+    expect(finding?.evidence['cves']).toEqual(['CVE-2026-34909']);
   });
 
   it('falls back to the real bundled KNOWN_ADVISORIES when no list is passed', () => {

@@ -25,6 +25,11 @@ const CONSOLE_KEY: &[u8; 32] = &[
     0x36, 0x76, 0xbf, 0xd5, 0xd5, 0xb9, 0x00, 0x05, 0xd9, 0x84, 0x5f, 0xfd, 0x5d, 0xce, 0x98, 0x5f,
 ];
 
+// Backups contain configuration data, not camera recordings. These limits bound
+// memory use when a user selects a corrupt or decompression-bomb archive.
+const MAX_BACKUP_INPUT_BYTES: usize = 256 * 1024 * 1024;
+const MAX_EXPANDED_BACKUP_BYTES: usize = 512 * 1024 * 1024;
+
 /// Parse a UniFi backup file. Returns raw MongoDB collections as JSON.
 /// Handles two formats: the classic `.unf` scheme (AES-128-CBC → ZIP → BSON)
 /// and the newer UniFi OS console `.unifi` scheme (AES-256-CBC with an embedded
@@ -34,8 +39,18 @@ const CONSOLE_KEY: &[u8; 32] = &[
 /// Not a command: the page cannot name a path. `files::backup_parse` calls this
 /// with the path the user picked in the native open dialog.
 pub(crate) fn parse_backup_file(path: &Path) -> Result<serde_json::Value, String> {
-    let raw = std::fs::read(path)
+    let file = std::fs::File::open(path)
         .map_err(|e| format!("Cannot read the backup file: {}", e))?;
+    if file
+        .metadata()
+        .map_err(|e| format!("Cannot inspect the backup file: {}", e))?
+        .len()
+        > MAX_BACKUP_INPUT_BYTES as u64
+    {
+        return Err("backup file exceeds the supported size limit".into());
+    }
+    // The bounded read also covers a file that grows after metadata was checked.
+    let raw = read_bounded(file, MAX_BACKUP_INPUT_BYTES, "backup file")?;
 
     // 1. Classic .unf: locate a ZIP archive (plain, prefixed, or AES-128-decrypted).
     if let Some(zip_data) = detect_classic_zip(&raw) {
@@ -86,6 +101,23 @@ fn detect_classic_zip(raw: &[u8]) -> Option<Vec<u8>> {
     None
 }
 
+/// Read at most one byte past a limit so oversized input is rejected without
+/// allocating the full attacker-controlled stream.
+fn read_bounded(reader: impl Read, limit: usize, label: &str) -> Result<Vec<u8>, String> {
+    let read_limit = u64::try_from(limit)
+        .map_err(|_| "invalid backup size limit".to_string())?
+        .saturating_add(1);
+    let mut data = Vec::new();
+    reader
+        .take(read_limit)
+        .read_to_end(&mut data)
+        .map_err(|e| format!("Cannot read {}: {}", label, e))?;
+    if data.len() > limit {
+        return Err(format!("{} exceeds the supported size limit", label));
+    }
+    Ok(data)
+}
+
 /// Classic path: extract collections from the decrypted ZIP. Handles both the
 /// older single-file `db.gz` layout and the newer `dump/<db>/<collection>.bson`
 /// mongodump layout.
@@ -107,13 +139,13 @@ fn collections_from_zip(zip_data: Vec<u8>) -> Result<HashMap<String, Vec<serde_j
 
     if names.iter().any(|n| n == "db.gz") {
         // Older single-file format: db.gz with all collections concatenated
-        let mut gz_file = zip.by_name("db.gz").map_err(|e| e.to_string())?;
-        let mut gz_data = Vec::new();
-        gz_file.read_to_end(&mut gz_data).map_err(|e| e.to_string())?;
-        let mut bson_data = Vec::new();
-        GzDecoder::new(gz_data.as_slice())
-            .read_to_end(&mut bson_data)
-            .map_err(|e| e.to_string())?;
+        let gz_file = zip.by_name("db.gz").map_err(|e| e.to_string())?;
+        let gz_data = read_bounded(gz_file, MAX_BACKUP_INPUT_BYTES, "compressed database entry")?;
+        let bson_data = read_bounded(
+            GzDecoder::new(gz_data.as_slice()),
+            MAX_EXPANDED_BACKUP_BYTES,
+            "expanded database entry",
+        )?;
         for doc in parse_bson_stream(&bson_data)? {
             let coll = doc
                 .get("collection")
@@ -124,9 +156,12 @@ fn collections_from_zip(zip_data: Vec<u8>) -> Result<HashMap<String, Vec<serde_j
             collections.entry(coll).or_default().push(doc);
         }
     } else {
-        // Newer mongodump format: dump/<db>/<collection>.bson
+        // Newer mongodump format: dump/<db>/<collection>.bson. Enforce one
+        // aggregate budget across entries; per-entry limits alone let an
+        // archive multiply memory use by containing many valid-sized files.
+        let mut total_bson_bytes = 0usize;
         for i in 0..zip.len() {
-            let mut file = zip.by_index(i).map_err(|e| e.to_string())?;
+            let file = zip.by_index(i).map_err(|e| e.to_string())?;
             let name = match file.name() {
                 Ok(n) => n.to_string(),
                 Err(_) => continue,
@@ -142,8 +177,9 @@ fn collections_from_zip(zip_data: Vec<u8>) -> Result<HashMap<String, Vec<serde_j
             if coll.is_empty() {
                 continue;
             }
-            let mut data = Vec::new();
-            file.read_to_end(&mut data).map_err(|e| e.to_string())?;
+            let remaining = MAX_EXPANDED_BACKUP_BYTES.saturating_sub(total_bson_bytes);
+            let data = read_bounded(file, remaining, "expanded BSON entries")?;
+            total_bson_bytes = total_bson_bytes.saturating_add(data.len());
             collections.insert(coll, parse_bson_stream(&data)?);
         }
     }
@@ -159,6 +195,7 @@ fn parse_console_unifi(raw: &[u8]) -> Result<HashMap<String, Vec<serde_json::Val
     let tar = gunzip(&tar_gz).map_err(|e| format!("decrypted stream is not valid gzip: {}", e))?;
     let db_gz = extract_tar_entry(&tar, "backup/network/db.gz")
         .ok_or("archive has no backup/network/db.gz entry")?;
+    drop(tar); // The extracted member is the only TAR payload needed from here on.
     let bson = gunzip(&db_gz).map_err(|e| format!("backup/network/db.gz is not valid gzip: {}", e))?;
     parse_marker_stream_bson(&bson)
 }
@@ -192,12 +229,12 @@ fn decrypt_console_backup(raw: &[u8]) -> Result<Vec<u8>, String> {
 
 /// Walk a (uncompressed) USTAR archive and return the bytes of `name`, or `None`
 /// if absent. Minimal reader: 512-byte header blocks, 100-byte NUL-terminated
-/// filename field, 12-byte octal size field. No long-name/PAX extensions — the
-/// real UniFi backup uses plain USTAR headers throughout.
+/// filename field, 12-byte octal size field. No long-name/PAX extensions;
+/// the real UniFi backup uses plain USTAR headers throughout.
 fn extract_tar_entry(tar: &[u8], name: &str) -> Option<Vec<u8>> {
     let mut pos = 0usize;
-    while pos + 512 <= tar.len() {
-        let header = &tar[pos..pos + 512];
+    while let Some(header_end) = pos.checked_add(512).filter(|end| *end <= tar.len()) {
+        let header = &tar[pos..header_end];
         // A pair of all-zero blocks marks the end of the archive.
         if header.iter().all(|&b| b == 0) {
             break;
@@ -209,7 +246,7 @@ fn extract_tar_entry(tar: &[u8], name: &str) -> Option<Vec<u8>> {
             .trim_matches(|c: char| c == '\0' || c == ' ');
         let size = usize::from_str_radix(size_str, 8).unwrap_or(0);
 
-        let data_start = pos + 512;
+        let data_start = header_end;
         if fname == name {
             let data_end = data_start.checked_add(size)?;
             if data_end <= tar.len() {
@@ -219,9 +256,27 @@ fn extract_tar_entry(tar: &[u8], name: &str) -> Option<Vec<u8>> {
         }
         // Advance past this entry's data, rounded up to the next 512-byte block.
         let blocks = size.div_ceil(512);
-        pos = data_start + blocks * 512;
+        let padded_size = blocks.checked_mul(512)?;
+        pos = data_start.checked_add(padded_size)?;
     }
     None
+}
+
+/// Return the next BSON document only when its signed length is positive,
+/// representable, and wholly inside the input. Untrusted BSON lengths must not
+/// be cast to usize before validation: a negative length can wrap and panic.
+fn next_bson_document(data: &[u8], pos: usize) -> Option<(usize, bson::Document)> {
+    let header_end = pos.checked_add(4)?;
+    let header: [u8; 4] = data.get(pos..header_end)?.try_into().ok()?;
+    let signed_len = i32::from_le_bytes(header);
+    let len = usize::try_from(signed_len).ok()?;
+    if len < 5 {
+        return None;
+    }
+    let end = pos.checked_add(len)?;
+    let bytes = data.get(pos..end)?;
+    let doc = bson::from_slice::<bson::Document>(bytes).ok()?;
+    Some((end, doc))
 }
 
 /// Parse the console backup's marker-based BSON stream. A document carrying a
@@ -233,16 +288,8 @@ fn parse_marker_stream_bson(data: &[u8]) -> Result<HashMap<String, Vec<serde_jso
     let mut collections: HashMap<String, Vec<serde_json::Value>> = HashMap::new();
     let mut current: Option<String> = None;
     let mut pos = 0;
-    while pos + 4 <= data.len() {
-        let len = i32::from_le_bytes(data[pos..pos + 4].try_into().unwrap()) as usize;
-        if len < 5 || pos + len > data.len() {
-            break;
-        }
-        let doc = match bson::from_slice::<bson::Document>(&data[pos..pos + len]) {
-            Ok(d) => d,
-            Err(_) => break,
-        };
-        pos += len;
+    while let Some((next_pos, doc)) = next_bson_document(data, pos) {
+        pos = next_pos;
 
         if let Some(coll) = doc.get("collection").and_then(|v| v.as_str()) {
             // Marker document — switch collection, don't emit the marker itself.
@@ -263,26 +310,19 @@ fn parse_marker_stream_bson(data: &[u8]) -> Result<HashMap<String, Vec<serde_jso
 /// Gunzip a byte slice.
 fn gunzip(data: &[u8]) -> Result<Vec<u8>, String> {
     use flate2::read::GzDecoder;
-    let mut out = Vec::new();
-    GzDecoder::new(data)
-        .read_to_end(&mut out)
-        .map_err(|e| e.to_string())?;
-    Ok(out)
+    read_bounded(
+        GzDecoder::new(data),
+        MAX_EXPANDED_BACKUP_BYTES,
+        "expanded gzip stream",
+    )
 }
 
 fn parse_bson_stream(data: &[u8]) -> Result<Vec<serde_json::Value>, String> {
     let mut docs = Vec::new();
     let mut pos = 0;
-    while pos + 4 <= data.len() {
-        let len = i32::from_le_bytes(data[pos..pos + 4].try_into().unwrap()) as usize;
-        if len < 5 || pos + len > data.len() {
-            break;
-        }
-        match bson::from_slice::<bson::Document>(&data[pos..pos + len]) {
-            Ok(doc) => docs.push(serde_json::to_value(&doc).map_err(|e| e.to_string())?),
-            Err(_) => break,
-        }
-        pos += len;
+    while let Some((next_pos, doc)) = next_bson_document(data, pos) {
+        docs.push(serde_json::to_value(&doc).map_err(|e| e.to_string())?);
+        pos = next_pos;
     }
     Ok(docs)
 }
@@ -337,6 +377,13 @@ mod tests {
         bson::to_vec(doc).unwrap()
     }
 
+    #[test]
+    fn bounded_reader_rejects_over_limit_input() {
+        let exact = read_bounded(&b"1234"[..], 4, "test").unwrap();
+        assert_eq!(exact, b"1234");
+        assert!(read_bounded(&b"12345"[..], 4, "test").unwrap_err().contains("size limit"));
+    }
+
     // --- decrypt_console_backup -------------------------------------------
 
     #[test]
@@ -377,6 +424,14 @@ mod tests {
         assert!(extract_tar_entry(&tar, "backup/ucore/other").is_none());
     }
 
+    #[test]
+    fn extract_tar_entry_rejects_unrepresentable_entry_offsets() {
+        let mut header = [0u8; 512];
+        header[..5].copy_from_slice(b"other");
+        header[124..135].copy_from_slice(b"77777777777");
+        assert!(extract_tar_entry(&header, "backup/network/db.gz").is_none());
+    }
+
     // --- parse_marker_stream_bson -----------------------------------------
 
     #[test]
@@ -412,6 +467,17 @@ mod tests {
     fn parse_marker_stream_empty_input_is_empty() {
         let cols = parse_marker_stream_bson(&[]).unwrap();
         assert!(cols.is_empty());
+    }
+
+    #[test]
+    fn bson_streams_stop_on_negative_lengths_after_valid_documents() {
+        let mut plain = bson_bytes(&bson::doc! { "valid": true });
+        plain.extend_from_slice(&(-1i32).to_le_bytes());
+        assert_eq!(parse_bson_stream(&plain).unwrap().len(), 1);
+
+        let mut marked = bson_bytes(&bson::doc! { "collection": "device" });
+        marked.extend_from_slice(&(-1i32).to_le_bytes());
+        assert!(parse_marker_stream_bson(&marked).unwrap().is_empty());
     }
 
     // --- full console pipeline (decrypt → gunzip → untar → marker BSON) ----

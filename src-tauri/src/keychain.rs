@@ -90,6 +90,17 @@ fn scan_impl() -> Result<Vec<String>, String> {
     unsafe {
         match CredEnumerateW(PCWSTR::null(), CRED_ENUMERATE_ALL_CREDENTIALS, &mut count, &mut creds) {
             Ok(()) => {
+                // `from_raw_parts` requires a non-null, aligned pointer even for an empty slice.
+                // A successful zero-result enumeration may legally return a null pointer.
+                if count == 0 {
+                    if !creds.is_null() {
+                        CredFree(creds as *const _);
+                    }
+                    return Ok(Vec::new());
+                }
+                if creds.is_null() {
+                    return Err("Windows Credential Manager returned a null credential list".into());
+                }
                 let slice = std::slice::from_raw_parts(creds, count as usize);
                 for &cred in slice {
                     let target = (*cred).TargetName;

@@ -12,13 +12,12 @@
 //! `api.ui.com`) or `local:<host>`, and the target is derived from that name
 //! alone, so a key saved for one controller cannot be pointed at another.
 //!
-//! TLS: cloud uses normal platform chain verification. A local console's
-//! self-signed certificate is pinned on first use (`pinning.rs`): once a key
-//! validates, the certificate's SHA-256 is stored against the account, and a
-//! later handshake that presents any other certificate is aborted before the
-//! request, and so the key, is written. The page sees that as a certificate
-//! change it can ask the user to review; only a native confirmation dialog,
-//! raised here, moves the pin, and only to the certificate Rust itself saw.
+//! TLS: cloud uses normal platform chain verification. Before a local API key
+//! is sent for the first time, the app makes a keyless request, shows the
+//! certificate fingerprint in a native trust prompt, and stores the pin only
+//! after the user confirms. Authenticated requests then require that pin in the
+//! TLS handshake. A changed certificate is refused before request bytes are
+//! written; only a native confirmation dialog can replace the pin.
 
 use std::sync::Mutex;
 
@@ -305,17 +304,22 @@ pub fn connection_close(state: State<'_, ConnectionState>) {
 /// What one request produced.
 #[derive(Debug)]
 enum Outcome {
-    /// The server answered. `presented` is the local controller's leaf
-    /// certificate (None for cloud, or a resumed session).
-    Response { status: u16, data: serde_json::Value, presented: Option<Fingerprint> },
+    /// The server answered after any local certificate pin was enforced.
+    Response { status: u16, data: serde_json::Value },
     /// A local controller presented a certificate other than the pin. The
     /// handshake was aborted, so no request bytes, and no key, were sent.
     CertChanged(CertChange),
 }
 
-/// Send one GET with the key. For a local target the TLS handshake accepts
-/// only `pin` (or, with no pin yet, any certificate, which the caller pins).
+/// Send one GET with the key. A local target must have an approved pin;
+/// unpinned first-use requests are rejected before network I/O.
 async fn send(target: &Target, key: &str, url: Url, pin: Option<Fingerprint>) -> Result<Outcome, String> {
+    // An unpinned certificate is acceptable only during the separate keyless
+    // preflight. Keeping this guard here prevents future callers from sending
+    // an API key before the user has approved a local certificate.
+    if !target.is_cloud() && pin.is_none() {
+        return Err("local certificate must be confirmed before sending an API key".into());
+    }
     pinning::ensure_crypto_provider();
     let builder = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
@@ -355,47 +359,70 @@ async fn send(target: &Target, key: &str, url: Url, pin: Option<Fingerprint>) ->
         Ok(v) => v,
         Err(_) => serde_json::json!({ "nonJsonResponse": true }),
     };
-    let presented = verifier.as_ref().and_then(|v| v.presented());
-    Ok(Outcome::Response { status, data, presented })
+    Ok(Outcome::Response { status, data })
 }
 
-/// The certificate to pin after a response: only for a local target with no
-/// pin yet, and only once the key has validated (a 2xx answer).
-fn first_use_pin(target: &Target, pin: Option<Fingerprint>, status: u16, presented: Option<Fingerprint>) -> Option<Fingerprint> {
-    if target.is_cloud() || pin.is_some() || !(200..300).contains(&status) {
-        return None;
+/// Obtain a local controller certificate without sending its API key. The
+/// caller must show the fingerprint to the user and store it only after an
+/// explicit trust decision. The HTTP status/body are immaterial: this request
+/// exists solely to complete TLS and observe the certificate.
+async fn probe_certificate(target: &Target, url: Url) -> Result<Fingerprint, String> {
+    if target.is_cloud() {
+        return Err("cloud certificates use normal platform verification".into());
     }
-    presented
+    pinning::ensure_crypto_provider();
+    let (config, verifier) = pinning::local_client_config(None)?;
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_secs(30))
+        .tls_backend_preconfigured(config)
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    // Deliberately omit X-API-KEY. Even if the first certificate is an
+    // impostor, this probe exposes no controller credential.
+    let response = client.get(url).header(ACCEPT, "application/json").send().await;
+    let presented = verifier.presented();
+    drop(response);
+    presented.ok_or_else(|| "could not read a certificate from the local controller".into())
 }
 
 /// GET a path on the open connection's controller with its key.
 #[command]
 pub async fn unifi_fetch(
+    app: AppHandle,
     state: State<'_, ConnectionState>,
     db: State<'_, Db>,
     path: String,
 ) -> Result<serde_json::Value, String> {
     let session = state.current()?;
     let url = session.target.resolve(&path)?;
-    let pin = if session.target.is_cloud() { None } else { db.pin(session.target.account())? };
+    let mut pin = if session.target.is_cloud() { None } else { db.pin(session.target.account())? };
+
+    if !session.target.is_cloud() && pin.is_none() {
+        let presented = probe_certificate(&session.target, url.clone()).await?;
+        let host = session.target.base.host_str().unwrap_or("local controller");
+        if !confirm_first_use_certificate(&app, host, presented) {
+            return Err("first-use-certificate-cancelled: no API key was sent".into());
+        }
+
+        // Insert only after explicit confirmation. If concurrent requests
+        // observed different certificates, retain the first user's pin and
+        // surface the mismatch instead of sending the key to either blindly.
+        let stored = db.pin_first_use(session.target.account(), presented)?;
+        if stored != presented {
+            state.note_change(&session.target, CertChange { pinned: stored, presented });
+            return Err(CERT_CHANGED.to_string());
+        }
+        pin = Some(stored);
+    }
 
     match send(&session.target, &session.key, url, pin).await? {
         Outcome::CertChanged(change) => {
             state.note_change(&session.target, change);
             Err(CERT_CHANGED.to_string())
         }
-        Outcome::Response { status, data, presented } => {
-            if let Some(fp) = first_use_pin(&session.target, pin, status, presented) {
-                let stored = db.pin_first_use(session.target.account(), fp)?;
-                // Two first requests raced and saw different certificates:
-                // keep the first pin and surface the second as a change.
-                if stored != fp {
-                    state.note_change(&session.target, CertChange { pinned: stored, presented: fp });
-                    return Err(CERT_CHANGED.to_string());
-                }
-            }
-            Ok(serde_json::json!({ "status": status, "data": data }))
-        }
+        Outcome::Response { status, data } => Ok(serde_json::json!({ "status": status, "data": data })),
     }
 }
 
@@ -427,6 +454,27 @@ pub fn connection_certificate(
         pinned: pinned.map(|f| f.to_string()),
         presented: change.map(|c| c.presented.to_string()),
     })
+}
+
+fn first_use_prompt(host: &str, presented: Fingerprint) -> String {
+    format!(
+        "The local controller at {host} uses a self-signed certificate. Before sending your API key, UniFi Security Advisor needs your approval to trust and pin this certificate.\n\n\
+         SHA-256 fingerprint:\n{presented}\n\n\
+         Compare this fingerprint with the controller's certificate details if available. If you cannot verify the controller or the fingerprint, cancel. A trusted certificate is pinned for this controller."
+    )
+}
+
+fn confirm_first_use_certificate(app: &AppHandle, host: &str, presented: Fingerprint) -> bool {
+    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+    app.dialog()
+        .message(first_use_prompt(host, presented))
+        .title("Trust this UniFi controller?")
+        .kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCancelCustom(
+            "Trust certificate".into(),
+            "Cancel".into(),
+        ))
+        .blocking_show()
 }
 
 fn repin_prompt(host: &str, change: &CertChange) -> String {
@@ -617,15 +665,11 @@ mod tests {
     }
 
     #[test]
-    fn pins_only_after_a_local_key_validates() {
-        let local = Target::local("192.168.1.1").unwrap();
-        let fp = Some(Fingerprint::of(b"a"));
-        assert_eq!(first_use_pin(&local, None, 200, fp), fp);
-        assert_eq!(first_use_pin(&local, None, 204, fp), fp);
-        assert_eq!(first_use_pin(&local, None, 401, fp), None, "a rejected key pins nothing");
-        assert_eq!(first_use_pin(&local, None, 302, fp), None);
-        assert_eq!(first_use_pin(&local, fp, 200, fp), None, "already pinned");
-        assert_eq!(first_use_pin(&Target::cloud(), None, 200, fp), None, "cloud is never pinned");
+    fn send_refuses_local_keys_until_a_certificate_is_pinned() {
+        let target = Target::local("127.0.0.1:1").unwrap();
+        let url = target.resolve("/proxy/network/integration/v1/info").unwrap();
+        let result = tauri::async_runtime::block_on(send(&target, TEST_KEY, url, None));
+        assert!(result.unwrap_err().contains("confirmed before sending"));
     }
 
     #[test]
@@ -699,18 +743,14 @@ mod tests {
     }
 
     #[test]
-    fn first_use_sends_the_key_and_reports_the_certificate_to_pin() {
+    fn first_use_probe_observes_certificate_without_sending_the_key() {
         let (port, server) = tls_server(CERT_A, KEY_A);
-        let outcome = fetch(port, None).unwrap();
+        let target = Target::local(&format!("127.0.0.1:{port}")).unwrap();
+        let url = target.resolve("/proxy/network/integration/v1/info").unwrap();
+        let presented = tauri::async_runtime::block_on(probe_certificate(&target, url)).unwrap();
         let received = String::from_utf8(server.join().unwrap()).unwrap();
-        match outcome {
-            Outcome::Response { status, presented, .. } => {
-                assert_eq!(status, 200);
-                assert_eq!(presented, Some(Fingerprint::of(CERT_A)));
-            }
-            other => panic!("expected a response, got {other:?}"),
-        }
-        assert!(received.to_ascii_lowercase().contains(&format!("x-api-key: {TEST_KEY}")));
+        assert_eq!(presented, Fingerprint::of(CERT_A));
+        assert!(!received.to_ascii_lowercase().contains("x-api-key"));
     }
 
     #[test]

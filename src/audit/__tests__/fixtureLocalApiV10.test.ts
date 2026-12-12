@@ -42,10 +42,11 @@ describe('fixture: UniFi Network v10 live-API response (spec-shaped)', () => {
   });
 
   it('matches a known advisory against live device firmware (macAddress/firmwareVersion)', () => {
-    // d1 is a UDM-PRO on 5.1.11 (<= vulnerableThrough 5.1.12).
+    // 5.1.11 sits between the vendor-listed affected ceiling (5.0.16)
+    // and fixed release (5.1.12), so semver alone cannot classify it.
     const adv = findings.find(f => f.id.startsWith('ADV-'));
     expect(adv).toBeDefined();
-    expect(adv!.status).toBe('gap');
+    expect(adv!.status).toBe('unknown');
   });
 
   it('reports the controller version as in-range (API-VERSION ok)', () => {

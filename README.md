@@ -33,7 +33,7 @@ From there it collects the config, runs its checks, asks you a few questions the
 
 Findings cover segmentation, Wi-Fi, firewall rules, remote access, firmware, logging, and backups, among other areas. On top of the individual checks it does two things most tools skip:
 
-- It matches your firmware against known Ubiquiti CVEs.
+- It matches your firmware against the reviewed Ubiquiti CVE data bundled with the app. The weekly drift check watches CISA KEV, not every vendor bulletin; broader bulletin and release-note discovery is tracked in [PROJECT_PLAN.md](PROJECT_PLAN.md).
 - It looks for compound risks that no single check would catch alone, like a management plane that's reachable from the internet *and* running vulnerable firmware.
 
 Every finding is ranked by impact and effort, mapped to a control framework (NIST CSF, CIS Controls v8, Zero Trust), and comes with a recommendation you can act on. Results are stored locally, so you can see how your posture changes from one run to the next.

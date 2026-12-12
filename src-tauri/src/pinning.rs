@@ -1,12 +1,11 @@
 //! Trust-on-first-use certificate pinning for local controllers.
 //!
 //! UniFi consoles present self-signed certificates, so a normal chain check
-//! cannot tell the real console from anyone else on the LAN. Instead, the
-//! first time a key validates against a `local:<host>` target we record the
-//! SHA-256 of the certificate the console presented, and from then on the TLS
-//! handshake itself fails unless the console presents that same certificate.
-//! The check runs inside the handshake, before reqwest writes a single byte of
-//! the request, so a mismatched console never receives the `X-API-KEY` header.
+//! cannot tell the real console from anyone else on the LAN. On first use, the
+//! app makes a keyless request and asks the user to trust the observed SHA-256
+//! fingerprint before storing it for `local:<host>`. Authenticated requests
+//! then require that pin in the TLS handshake, before reqwest writes a single
+//! byte of the request or its `X-API-KEY` header.
 //!
 //! The fingerprint is of the whole leaf certificate (DER), which is what
 //! `openssl x509 -fingerprint -sha256` and browsers show, so a user can compare
@@ -83,8 +82,9 @@ pub fn ensure_crypto_provider() {
     }
 }
 
-/// Accepts exactly one certificate (or, on first use, any certificate) and
-/// records what the server presented so the caller can pin it or report it.
+/// Accepts exactly one pinned certificate for authenticated requests. A
+/// keyless first-use probe may accept any certificate only to show its
+/// fingerprint for explicit user confirmation.
 #[derive(Debug)]
 pub struct PinVerifier {
     expected: Option<Fingerprint>,
@@ -142,9 +142,9 @@ impl ServerCertVerifier for PinVerifier {
     }
 }
 
-/// A rustls config for one local request: accepts only `expected`, or on
-/// first use (`None`) any certificate. Returns the verifier so the caller can
-/// read what was presented after the request.
+/// A rustls config for one local request. With `Some`, it accepts only the
+/// saved pin; with `None`, it accepts a certificate for a keyless first-use
+/// probe. Returns the verifier so the caller can read the presented fingerprint.
 pub fn local_client_config(expected: Option<Fingerprint>) -> Result<(ClientConfig, Arc<PinVerifier>), String> {
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let verifier = Arc::new(PinVerifier {
