@@ -2,12 +2,12 @@
 
 ## Purpose
 
-Make the audit accurate, explainable, maintainable, and current as Ubiquiti publishes security advisories and firmware releases. Treat the full repository as the project: audit logic, desktop security, backup parsing, source discovery, tests, documentation, and contributor workflow.
+Make the audit accurate, explainable, maintainable, and current as Ubiquiti publishes security advisories and firmware releases. A core product goal is for the app to seek out new CVEs, correlate them to the UniFi products/models and version tracks it can observe, and apply validated advisory intelligence to subsequent audits at runtime. This means updating the app's local CVE intelligence, never changing UniFi device firmware or configuration. Treat the full repository as the project: audit logic, desktop security, backup parsing, source discovery, tests, documentation, and contributor workflow.
 
 ## Work tracks
 
 1. **Correctness and evidence.** Fix verified findings, model/version boundary mistakes, and misleading report language. Keep source URLs and reasoning next to non-obvious decisions.
-2. **Advisory discovery.** Detect relevant Ubiquiti security bulletins and security-related release notes, correlate them with CVE records and the models/versions this app can actually observe, and show freshness and evidence to the user.
+2. **Advisory discovery and application.** Detect new Ubiquiti bulletins and security-related release notes, correlate them with CVE records and observable products/models/version tracks, then apply high-confidence, source-backed updates to the app's local advisory data so future audits use them. Keep ambiguous matches as review candidates and show evidence/freshness.
 3. **Application and parser security.** Review the Tauri/Rust boundary, local credential handling, network transport, database, and untrusted backup parsing.
 4. **Code quality.** Reduce duplicated work and stale instructions; improve comments where they explain why a choice exists, not just what it does.
 5. **Contribution readiness.** Keep changes on a review branch, preserve provenance, run the documented checks, and prepare focused changes suitable for upstream review.
@@ -37,10 +37,10 @@ Each discovered item becomes a normalized candidate containing the CVE IDs, bull
 ### Runtime and privacy rules
 
 - Fetch public advisory metadata through the Rust backend; keep the webview's external-network policy intact. Correlate it locally with device inventory. Do not upload device models, firmware versions, site names, API keys, or backup contents.
-- Restrict outbound requests to documented source hosts and bound response sizes/timeouts. Treat remote pages as untrusted data; never execute scripts or auto-apply firmware changes.
+- Restrict outbound requests to documented source hosts and bound response sizes/timeouts. Treat remote pages as untrusted data; never execute scripts or change device configuration/firmware. In this project, “apply” means update the app's local advisory intelligence and audit results.
 - Show source, revision/date, last successful refresh, and whether a match is confirmed, unknown, or only a candidate.
 - Cache the last successful dataset for offline use. A failed refresh must not erase known data or be reported as “no advisories.”
-- Keep a human review path for ambiguous product names, revisions, version branches, and conflicting sources. Never silently promote a guessed match to a confirmed vulnerability.
+- Apply newly discovered, high-confidence facts to the local dataset consumed by the audit engine so the next run can find them without waiting for an app release. Keep a human review path for ambiguous product names, revisions, version branches, and conflicting sources; never silently promote a guess to a confirmed vulnerability.
 
 ## Staged delivery
 
@@ -50,14 +50,14 @@ Each discovered item becomes a normalized candidate containing the CVE IDs, bull
 4. **Coverage inventory:** compare current data with all relevant Ubiquiti bulletins and releases; document product/model aliases and what the Network API exposes.
 5. **Source adapters:** build bounded, testable fetchers and parsers; preserve raw source links and publication/revision metadata; detect edits to existing advisories as well as new IDs.
 6. **Correlation and confidence:** join vendor products, model aliases, CVEs, affected ranges, and fixed releases; surface unresolved candidates without raising confirmed findings.
-7. **In-app refresh and cache:** add an opt-in or clearly disclosed public-metadata refresh, local correlation, stale/offline behavior, and visible provenance.
+7. **In-app refresh, correlation, and application:** add an opt-in or clearly disclosed public-metadata refresh; correlate data locally; automatically apply only validated high-confidence CVE records to the advisory dataset used by subsequent audits; show candidate/confirmed/unknown status, freshness, and provenance; preserve cache, stale/offline, and rollback behavior.
 8. **Hardening and upstream review:** complete the parser/security audit, document limitations, run the maintainer checks, and submit focused changes for review.
 
 ## Definition of done
 
 - A fixed release is never labeled vulnerable solely because it equals an exclusive first-fixed version.
 - Findings show only CVEs applicable to the matched model and version.
-- New bulletins and revisions are discoverable even when they are not in CISA KEV.
+- New bulletins and revisions are discoverable even when they are not in CISA KEV, and high-confidence CVE intelligence can update the app's local matching data at runtime so subsequent audits use it without requiring a full application release. Ambiguous scope stays a candidate for review.
 - Users can see why a match was made, which source supports it, and how current the data is.
 - Offline behavior remains explicit and does not turn a failed network request into a clean security result.
 - Changes have focused regression coverage and comments explain unusual decisions and constraints.
@@ -71,7 +71,7 @@ The first source-discovery proof of concept is implemented on the local review b
 - `npm run discover-unifi-advisories -- <output-path>` writes a Markdown candidate report. It does not mutate curated advisory data or declare affected devices.
 - A live run inspected the feed’s current 20 entries. Its uncovered-CVE list is intentionally broad: most references may be for products outside this app’s present audit scope and still need classification. Bulletin 073 was parsed with seven CVEs and a linked UniFi Access Application fix release; Bulletin 064 retained the previously verified model/CVE boundaries.
 
-This remains a developer-run discovery tool, not an in-app runtime feature. The RSS feed is a rolling 20-entry window; this prototype does not persist snapshots or ETags between runs, so it cannot guarantee historical/revision detection if an entry ages out. It harvests linked release-note URLs but does not fetch or interpret their contents. It compares CVE identifiers with the current table, but does not yet resolve product aliases, affected model/version ranges, fixed releases, app scope, or confidence. Those are explicit next steps before findings can be automated.
+This remains a developer-run discovery tool, not the intended runtime feature. The product goal is for the app to seek, correlate, and apply validated CVE intelligence to later audits at runtime. The RSS feed is a rolling 20-entry window; this prototype does not persist snapshots or ETags between runs, so it cannot guarantee historical/revision detection if an entry ages out. It harvests linked release-note URLs but does not fetch or interpret their contents. It compares CVE identifiers with the current table, but does not yet resolve product aliases, affected model/version ranges, fixed releases, app scope, or confidence. Those are explicit next steps before findings can be automated.
 
 The live report is saved at `C:\down\unifi-security-source-sweep.md` on the Alienware. Treat publication dates and all uncovered references as leads; inspect the vendor text and product scope before changing curated records.
 
