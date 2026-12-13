@@ -17,6 +17,10 @@ const MODEL_ALIASES: Readonly<Record<string, string>> = {
   // "UCG Fiber", while vendor advisories use "UCG-FIBER". Keep this verified
   // alias explicit; broad punctuation folding could conflate product labels.
   'UCG FIBER': 'UCG-FIBER',
+  // Observed through a read-only, SPKI-pinned Network Integration API request.
+  // Keep this controller label alias explicit; broad punctuation folding
+  // could conflate unrelated product labels.
+  'UDM PRO': 'UDM-PRO',
 };
 
 export function findKnownAdvisories(

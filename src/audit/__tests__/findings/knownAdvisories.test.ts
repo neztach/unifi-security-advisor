@@ -84,6 +84,16 @@ describe('findKnownAdvisories', () => {
     expect(finding?.evidence['cves']).toEqual(['CVE-2026-34909']);
   });
 
+  it('maps the observed UDM Pro label to bundled UDM-PRO advisory records', () => {
+    const s = site({ devices: [{ model: 'UDM Pro', name: 'Gateway', version: '5.0.16' }] });
+    const findings = findKnownAdvisories(s, 'home_office');
+    const finding = findings.find(item => item.id.startsWith('ADV-CVE-2026-34908-9-10'));
+    expect(finding).toMatchObject({ severity: 'critical', status: 'gap' });
+    expect(finding?.evidence['devices']).toEqual(expect.arrayContaining([
+      expect.objectContaining({ model: 'UDM PRO', version: '5.0.16' }),
+    ]));
+  });
+
   it('falls back to the real bundled KNOWN_ADVISORIES when no list is passed', () => {
     const s = site({ devices: [{ model: 'UDM-PRO', name: 'Gateway', version: '5.0.10' }] });
     const findings = findKnownAdvisories(s, 'home_office');
