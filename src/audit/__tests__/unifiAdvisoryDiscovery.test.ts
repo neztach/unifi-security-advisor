@@ -39,6 +39,16 @@ describe('parseSecurityBulletinFeed', () => {
     expect(item?.cves).not.toContain('CVE-2021-22957');
   });
 
+  it('separates reviewed out-of-scope CVEs from unresolved candidates', () => {
+    const [item] = parseSecurityBulletinFeed(feed, ['CVE-2026-132802'], ['CVE-2026-132802', 'CVE-2026-132803']);
+    expect(item).toMatchObject({
+      coveredCves: ['CVE-2026-132802'],
+      acknowledgedOutOfScopeCves: ['CVE-2026-132803'],
+      uncoveredCves: [],
+      reviewStatus: 'classified-cves-only',
+    });
+  });
+
   it('blocks DTDs and entity declarations before parsing remote XML', () => {
     const withDtd = feed.replace('<rss version="2.0">', '<!DOCTYPE rss [<!ENTITY x "x">]><rss version="2.0">');
     expect(() => parseSecurityBulletinFeed(withDtd)).toThrow(/DTD or entity/);

@@ -122,9 +122,9 @@ Source: [Security Advisory Bulletin 072](https://community.ui.com/releases/Secur
 
 ### Bulletin 070 — Protect AI Key
 
-CVE-2026-110454 through CVE-2026-110459 affect UniFi Protect AI Key 2.2.6 and earlier; the stated fix is 2.2.8 or later. This is a product the user owns, so it is a real future scope candidate. The present app does not establish the AI Key's product version through its Network API path; keep it out of confirmed findings until an appropriate version source is verified.
+CVE-2026-110454 through CVE-2026-110459 affect UniFi Protect AI Key 2.2.6 and earlier; the stated fix is 2.2.8 or later. This is a product the user owns, so it is a real future scope candidate. The current collector uses the Network Integration API and does not establish the AI Key firmware version. Ubiquiti documents Protect as a separate local API family; its update subscriptions include aiProcessor and aiPort model keys, but the reviewed documentation does not yet prove that either identifies this AI Key with its firmware version. Map the relevant read-only Protect endpoint and response schema before adding a finding. Do not substitute Protect applicationVersion for the AI Key device version.
 
-Source: [Security Advisory Bulletin 070](https://community.ui.com/releases/Security-Advisory-Bulletin-070-070/e7ffc9fa-9129-4a90-b5e3-d597c5ee7a73).
+Source: [Security Advisory Bulletin 070](https://community.ui.com/releases/Security-Advisory-Bulletin-070-070/e7ffc9fa-9129-4a90-b5e3-d597c5ee7a73). Protect API references: [Getting Started](https://developer.ui.com/protect/v7.4.114/gettingstarted) and [device update subscription](https://developer.ui.com/protect/v7.4.114/get-v1subscribeupdates).
 
 ### Bulletin 062 — Network Application, Express, and Network Server
 
@@ -148,7 +148,7 @@ Source: [Security Advisory Bulletin 058](https://community.ui.com/releases/Secur
 
 ### Bulletin 057 — UCRM plugin
 
-CVE-2025-59467 affects the UCRM Argentina AFIP invoices Plugin 1.2.0 and earlier; the stated fix is 1.3.0 or later, and the bulletin says the plugin is disabled by default. This is not the UniFi Network controller/device scope.
+CVE-2025-59467 affects the UCRM Argentina AFIP invoices Plugin 1.2.0 and earlier; the stated fix is 1.3.0 or later, and the bulletin says the plugin is disabled by default. This is a UISP/UCRM plugin, not the UniFi Network controller/device scope. Reviewed against the official bulletin on 2026-12-13 and classified as reviewed out of scope. The discovery report now lists it separately from unresolved CVE references rather than repeatedly treating it as a new unknown.
 
 Source: [Security Advisory Bulletin 057](https://community.ui.com/releases/Security-Advisory-Bulletin-057-057/6d3f2a51-22b8-47a1-9296-1e9dcd64e073).
 ## Required verification before curating findings
@@ -168,7 +168,7 @@ The same live read surfaced AP and switch labels, which remain outside the curre
 
 ## Next milestone
 
-Confirm the configured model tokens for the newly curated Bulletin 066/067 OS records using a sanitized live fixture; close Bulletin 057 with the existing dated out-of-scope rationale; and confirm the OS model aliases and version fields observable in live, backup, and cloud modes. The Bulletin 066 Network Application boundary is correlated with the official 10.4.57 release note; its matcher remains live-mode-only because that is where the app currently observes applicationVersion. Evaluate whether Protect AI Key should be added to inventory/version collection. Obtain a sanitized hardware/API fixture to confirm literal UXG model aliases and version-source behavior; do not use the synthetic UXG Lite example as evidence. Then expand persistence and product-specific release-note adapters so future feed changes can be correlated with dated source snapshots and current app coverage.
+Confirm the configured model tokens for the newly curated Bulletin 066/067 OS records using a sanitized live fixture; confirm the OS model aliases and version fields observable in live, backup, and cloud modes; and map the documented Protect API aiProcessor/aiPort inventory and verify whether it exposes the AI Key firmware version. Bulletin 057 is now classified as reviewed out of scope. The Bulletin 066 Network Application boundary is correlated with the official 10.4.57 release note; its matcher remains live-mode-only because that is where the app currently observes applicationVersion. Review Bulletin 070 six AI Key CVEs as in-scope candidates (AI Key 2.2.6 and earlier; fix 2.2.8+) but do not add findings until the app can observe that product version. The current Network Integration API collector does not cover Protect devices. Obtain a sanitized hardware/API fixture to confirm literal UXG model aliases and version-source behavior; do not use the synthetic UXG Lite example as evidence. Then expand persistence and product-specific release-note adapters so future feed changes can be correlated with dated source snapshots and current app coverage.
 
 This inventory combines a live-feed link scan with partial body-level verification. It is a triage aid, not a complete CVE applicability determination.
 

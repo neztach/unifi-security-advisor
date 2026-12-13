@@ -18,10 +18,12 @@ export interface BulletinCandidate {
   revision: string | null;
   cves: string[];
   coveredCves: string[];
+  // Source-reviewed out-of-scope IDs; separate from both current data and unresolved candidates.
+  acknowledgedOutOfScopeCves: string[];
   uncoveredCves: string[];
   relatedReleaseNotes: string[];
   contentSha256: string;
-  reviewStatus: 'uncovered-cves' | 'known-cves-only' | 'no-cve-review';
+  reviewStatus: 'uncovered-cves' | 'classified-cves-only' | 'no-cve-review';
 }
 
 export interface FeedFetchResult {
@@ -107,7 +109,7 @@ function extractReleaseLinks(description: string, sourceUrl: string | null): str
  * Feed CVEs are leads for review; this function never infers affected models
  * or promotes a CVE to a confirmed finding.
  */
-export function parseSecurityBulletinFeed(xml: string, knownCves: Iterable<string> = []): BulletinCandidate[] {
+export function parseSecurityBulletinFeed(xml: string, knownCves: Iterable<string> = [], acknowledgedOutOfScopeCves: Iterable<string> = []): BulletinCandidate[] {
   if (new TextEncoder().encode(xml).byteLength > MAX_SECURITY_FEED_BYTES) {
     throw new Error('Ubiquiti security feed exceeds the supported size limit');
   }
@@ -132,6 +134,7 @@ export function parseSecurityBulletinFeed(xml: string, knownCves: Iterable<strin
   if (rawItems.length === 0) throw new Error('Ubiquiti security feed contains no entries');
 
   const known = new Set([...knownCves].map(cve => cve.toUpperCase()));
+  const acknowledged = new Set([...acknowledgedOutOfScopeCves].map(cve => cve.toUpperCase()));
   return rawItems.map((rawItem) => {
     const item = asRecord(rawItem);
     if (!item) throw new Error('Ubiquiti security feed contains a malformed entry');
@@ -143,7 +146,8 @@ export function parseSecurityBulletinFeed(xml: string, knownCves: Iterable<strin
         .map(match => match[0]!.toUpperCase()),
     )];
     const coveredCves = cves.filter(cve => known.has(cve));
-    const uncoveredCves = cves.filter(cve => !known.has(cve));
+    const acknowledgedCves = cves.filter(cve => acknowledged.has(cve) && !known.has(cve));
+    const uncoveredCves = cves.filter(cve => !known.has(cve) && !acknowledged.has(cve));
     const bulletinNumber = title.match(/Security Advisory Bulletin\s+(\d{3})/i)?.[1] ?? null;
     const version = description.match(/\bVersion:\s*([0-9]+(?:\.[0-9]+)+)/i)?.[1] ?? null;
     const revision = description.match(/\bRevision:\s*([0-9]+(?:\.[0-9]+)*)/i)?.[1] ?? null;
@@ -151,7 +155,7 @@ export function parseSecurityBulletinFeed(xml: string, knownCves: Iterable<strin
     const reviewStatus = uncoveredCves.length > 0
       ? 'uncovered-cves'
       : cves.length > 0
-        ? 'known-cves-only'
+        ? 'classified-cves-only'
         : 'no-cve-review';
 
     return {
@@ -164,6 +168,7 @@ export function parseSecurityBulletinFeed(xml: string, knownCves: Iterable<strin
       revision,
       cves,
       coveredCves,
+      acknowledgedOutOfScopeCves: acknowledgedCves,
       uncoveredCves,
       relatedReleaseNotes: extractReleaseLinks(description, sourceUrl),
       contentSha256: createHash('sha256').update(description, 'utf8').digest('hex'),

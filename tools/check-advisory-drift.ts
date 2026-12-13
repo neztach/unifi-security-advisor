@@ -34,15 +34,17 @@ const KEV_URL =
 
 /**
  * CVEs a maintainer has reviewed and deliberately left out of the advisory
- * data because they're out of scope for a UniFi Network audit. Without this,
- * the drift check would re-flag them forever (they stay in CISA KEV). Keep
- * each with a dated rationale.
+ * data because they're outside the supported UniFi Network/device scope.
+ * The KEV drift check avoids repeat alerts; bulletin-feed discovery also reports
+ * these separately from unresolved candidates. Keep each with a dated rationale.
  */
 export const ACKNOWLEDGED_CVES: Record<string, string> = {
   'CVE-2010-5330':
     'AirOS (airMAX/airFiber) command injection. Not a UniFi Network product — ' +
     'these devices do not report a device.model in UniFi Network, so the ' +
     'findKnownAdvisories check could never match them. Reviewed 2026-07-03.',
+  'CVE-2025-59467':
+    'UCRM Argentina AFIP invoices Plugin 1.2.0 and earlier (fixed in 1.3.0) is a UISP/UCRM plugin, not a UniFi Network controller or managed-device product. The vendor says it is disabled by default. Reviewed against Security Advisory Bulletin 057 on 2026-12-13; keep visible as reviewed out of scope in bulletin discovery.',
 };
 
 /**

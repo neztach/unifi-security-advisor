@@ -19,6 +19,7 @@ Pre-1.0, version numbers reflect feature milestones, not stability guarantees.
 ### Maintenance
 - Add a read-only Ubiquiti Security RSS discovery proof of concept. It lists bulletin revisions, CVE references, content hashes, and linked release notes independently of KEV, while leaving scope and affected-version decisions to human review.
 - Extract CVE references from visible bulletin text rather than HTML link attributes, and preserve official UISP release-note links through a narrow host allowlist.
+- Classify dated, reviewed out-of-scope CVEs separately from unresolved references in the Ubiquiti Security feed report.
 
 ### Security
 - **Saved API keys no longer reach the page.** The desktop page could read any stored key back out of the keychain. Keys are now read and used only by the Rust backend; the page can forget a key, list saved accounts, and see the last four characters of a key (now shown next to each saved key).

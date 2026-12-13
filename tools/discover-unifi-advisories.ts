@@ -1,5 +1,6 @@
 import { writeFileSync } from 'node:fs';
 import { KNOWN_ADVISORIES } from '../src/audit/knownAdvisoriesData.js';
+import { ACKNOWLEDGED_CVES } from './check-advisory-drift.js';
 import {
   fetchOfficialSecurityFeed,
   parseSecurityBulletinFeed,
@@ -9,6 +10,7 @@ import {
 
 function renderReport(bulletins: BulletinCandidate[], checkedAt: string, etag: string | null): string {
   const allUncovered = [...new Set(bulletins.flatMap(item => item.uncoveredCves))].sort();
+  const allReviewedOutOfScope = [...new Set(bulletins.flatMap(item => item.acknowledgedOutOfScopeCves))].sort();
   const lines = [
     '# Ubiquiti security advisory discovery',
     '',
@@ -19,10 +21,12 @@ function renderReport(bulletins: BulletinCandidate[], checkedAt: string, etag: s
     '',
     '> Discovery leads only. CVEs in a bulletin do not prove that a product in this app is affected. Confirm product, model, version range, and fix against the linked vendor source before editing curated advisory data.',
     '',
-    `Uncovered CVE references needing scope review: ${allUncovered.length ? allUncovered.join(', ') : 'none'}`,
+    `Unclassified CVE references needing scope review: ${allUncovered.length ? allUncovered.join(', ') : 'none'}`,
     '',
   ];
 
+  // Keep reviewed exclusions visible after the feed disclaimer and apart from unresolved references.
+  lines.splice(9, 0, 'Reviewed out-of-scope CVE references: ' + (allReviewedOutOfScope.length ? allReviewedOutOfScope.join(', ') : 'none'), '');
   for (const item of bulletins) {
     lines.push(
       `## ${item.title || 'Untitled security release'}`,
@@ -33,10 +37,13 @@ function renderReport(bulletins: BulletinCandidate[], checkedAt: string, etag: s
       `- Revision/version: ${item.revision ?? '?'} / ${item.version ?? '?'}`,
       `- CVEs in source: ${item.cves.length ? item.cves.join(', ') : 'none extracted'}`,
       `- CVEs already in current table: ${item.coveredCves.length ? item.coveredCves.join(', ') : 'none'}`,
-      `- New/uncovered references: ${item.uncoveredCves.length ? item.uncoveredCves.join(', ') : 'none'}`,
+      `- Unclassified references needing scope review: ${item.uncoveredCves.length ? item.uncoveredCves.join(', ') : 'none'}`,
       `- Source content SHA-256: ${item.contentSha256}`,
       `- Vendor bulletin: ${item.sourceUrl ?? 'untrusted or missing URL; inspect feed item'}`,
     );
+    if (item.acknowledgedOutOfScopeCves.length) {
+      lines.push('- Reviewed out of scope: ' + item.acknowledgedOutOfScopeCves.join(', '));
+    }
     if (item.relatedReleaseNotes.length) {
       lines.push('- Related official release notes:', ...item.relatedReleaseNotes.map(url => `  - ${url}`));
     }
@@ -62,7 +69,7 @@ async function main(): Promise<void> {
     return;
   }
   const known = KNOWN_ADVISORIES.flatMap(advisory => advisory.cves);
-  const bulletins = parseSecurityBulletinFeed(fetched.xml, known);
+  const bulletins = parseSecurityBulletinFeed(fetched.xml, known, Object.keys(ACKNOWLEDGED_CVES));
   const report = renderReport(bulletins, new Date().toISOString(), fetched.etag);
   const outputPath = process.argv[2];
   if (outputPath) {
