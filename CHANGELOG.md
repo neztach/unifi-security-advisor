@@ -17,6 +17,7 @@ Pre-1.0, version numbers reflect feature milestones, not stability guarantees.
 - Match the real controller-reported UDM Pro model token to UDM-PRO advisory records using an explicit alias, without broad punctuation folding.
 
 ### Maintenance
+- Verify the official Protect v7.4.114 OpenAPI schema: aiProcessor/aiPort are present in WebSocket updates, but no documented AI processor REST inventory or device firmware field exists. Keep AI Key CVEs unresolved until a supported version source is available.
 - Add a read-only Ubiquiti Security RSS discovery proof of concept. It lists bulletin revisions, CVE references, content hashes, and linked release notes independently of KEV, while leaving scope and affected-version decisions to human review.
 - Extract CVE references from visible bulletin text rather than HTML link attributes, and preserve official UISP release-note links through a narrow host allowlist.
 - Classify dated, reviewed out-of-scope CVEs separately from unresolved references in the Ubiquiti Security feed report.
