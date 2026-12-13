@@ -160,9 +160,15 @@ Source: [Security Advisory Bulletin 057](https://community.ui.com/releases/Secur
 5. Keep any mixed/ambiguous bulletin as a candidate until each CVE's applicability is mapped independently.
 6. Preserve raw bulletin/release URLs and hashes so later revisions can be compared with this review.
 
+## Model-token fixture verification — 2026-12-12
+
+The real sanitized Network Integration API sample (samples/fixture-local-api.json; provenance documented in samples/README.md) preserves the controller-reported model string UCG Fiber and firmware 5.0.16. Advisory data uses the canonical model key UCG-FIBER, so the prior exact string lookup silently missed the device even though 5.0.16 is at Bulletin 064's affected-through boundary. The matcher now supports this one verified alias explicitly and preserves the observed separator in finding evidence. A regression test analyzes the full fixture and confirms the critical finding.
+
+This does not validate standalone UXG aliases. The UXG Lite example in the synthetic fixture-home.json is not hardware-derived evidence; do not treat it as confirmation of literal controller model tokens. Keep UXG alias validation open until an appropriate sanitized hardware/API capture is available.
+
 ## Next milestone
 
-Confirm the configured model tokens for the newly curated Bulletin 066/067 OS records using a sanitized live fixture; close Bulletin 057 with the existing dated out-of-scope rationale; and confirm the OS model aliases and version fields observable in live, backup, and cloud modes. The Bulletin 066 Network Application boundary is correlated with the official 10.4.57 release note; its matcher remains live-mode-only because that is where the app currently observes applicationVersion. Evaluate whether Protect AI Key should be added to inventory/version collection. Add sanitized fixtures to confirm literal UXG model aliases and version-source behavior. Then expand persistence and product-specific release-note adapters so future feed changes can be correlated with dated source snapshots and current app coverage.
+Confirm the configured model tokens for the newly curated Bulletin 066/067 OS records using a sanitized live fixture; close Bulletin 057 with the existing dated out-of-scope rationale; and confirm the OS model aliases and version fields observable in live, backup, and cloud modes. The Bulletin 066 Network Application boundary is correlated with the official 10.4.57 release note; its matcher remains live-mode-only because that is where the app currently observes applicationVersion. Evaluate whether Protect AI Key should be added to inventory/version collection. Obtain a sanitized hardware/API fixture to confirm literal UXG model aliases and version-source behavior; do not use the synthetic UXG Lite example as evidence. Then expand persistence and product-specific release-note adapters so future feed changes can be correlated with dated source snapshots and current app coverage.
 
 This inventory combines a live-feed link scan with partial body-level verification. It is a triage aid, not a complete CVE applicability determination.
 

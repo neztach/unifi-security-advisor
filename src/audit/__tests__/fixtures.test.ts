@@ -20,6 +20,16 @@ function find(findings: Finding[], prefix: string): Finding | undefined {
   return findings.find(f => f.id.startsWith(prefix));
 }
 
+describe('fixture: real sanitized local API (Cloud Gateway Fiber)', () => {
+  const findings = run('fixture-local-api.json', 'home_office');
+
+  it('matches the controller-reported UCG Fiber token to the canonical advisory model', () => {
+    const adv = find(findings, 'ADV-CVE-2026-34908-9-10');
+    expect(adv).toMatchObject({ severity: 'critical', status: 'gap' });
+    const devices = adv!.evidence['devices'] as Array<{ model: string; version: string | null }>;
+    expect(devices).toContainEqual(expect.objectContaining({ model: 'UCG FIBER', version: '5.0.16' }));
+  });
+});
 describe('fixture: home (single-AP, flat network)', () => {
   const findings = run('fixture-home.json', 'home');
 

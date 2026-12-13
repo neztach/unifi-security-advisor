@@ -22,6 +22,7 @@ Anonymized data fixtures for offline testing without a live UniFi controller.
 - `FW-AUTO-001` (info/unknown) — auto-update not visible via API
 - `RF-ROGUE-001` (info/unknown) — rogue AP setting not visible via API
 - `FW-CONTENT-001` (info/unknown) — DNS filtering not visible via API
+- ADV-CVE-2026-34908-9-10 (critical/gap) — the preserved UCG Fiber model and firmware 5.0.16 fall on the vendor-listed affected boundary.
 
 **Usage:**
 

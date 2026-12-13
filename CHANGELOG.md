@@ -13,6 +13,7 @@ Pre-1.0, version numbers reflect feature milestones, not stability guarantees.
 ### Findings
 - Match known advisories to the correct per-model CVE set and keep the vendor-listed affected and first-fixed boundaries separately. Bulletin 064 applies only CVE-2026-34909 to original Express; Express 4.0.13 and earlier are affected and 4.0.14 is fixed. Versions between published affected/fixed boundaries remain unknown instead of being guessed from semver.
 - Add regression coverage for the Express 4.0.14 fixed release and its single applicable CVE.
+- Match the real controller-reported UCG Fiber model token to the UCG-FIBER advisory records without broad punctuation folding.
 
 ### Maintenance
 - Add a read-only Ubiquiti Security RSS discovery proof of concept. It lists bulletin revisions, CVE references, content hashes, and linked release notes independently of KEV, while leaving scope and affected-version decisions to human review.

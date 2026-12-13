@@ -12,6 +12,13 @@ interface AffectedDeviceEvidence {
   state: 'vulnerable' | 'unknown';
 }
 
+const MODEL_ALIASES: Readonly<Record<string, string>> = {
+  // A real sanitized controller fixture reports the Cloud Gateway Fiber as
+  // "UCG Fiber", while vendor advisories use "UCG-FIBER". Keep this verified
+  // alias explicit; broad punctuation folding could conflate product labels.
+  'UCG FIBER': 'UCG-FIBER',
+};
+
 export function findKnownAdvisories(
   site: NormalizedSite,
   _profile: string,
@@ -24,8 +31,9 @@ export function findKnownAdvisories(
     let anyConfirmedGap = false;
 
     for (const d of site.devices) {
-      const model = String(d['model'] ?? '').toUpperCase();
-      const affected = advisory.affectedModels[model];
+      const model = String(d['model'] ?? '').trim().toUpperCase();
+      const modelKey = MODEL_ALIASES[model] ?? model;
+      const affected = advisory.affectedModels[modelKey];
       if (!affected) continue;
       const modelCves = affected.cves ?? advisory.cves;
 
