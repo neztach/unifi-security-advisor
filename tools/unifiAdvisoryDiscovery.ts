@@ -208,10 +208,12 @@ async function readBoundedBody(body: ReadableStream<Uint8Array> | null): Promise
 /** Fetch a fixed official source; redirects are blocked to preserve the host boundary. */
 export async function fetchOfficialSecurityFeed(options: {
   etag?: string | null;
+  lastModified?: string | null;
   fetchImpl?: typeof fetch;
 } = {}): Promise<FeedFetchResult> {
   const headers = new Headers({ Accept: 'application/rss+xml, application/xml, text/xml' });
   if (options.etag) headers.set('If-None-Match', options.etag);
+  if (options.lastModified) headers.set('If-Modified-Since', options.lastModified);
   const response = await (options.fetchImpl ?? fetch)(SECURITY_RELEASES_FEED_URL, {
     headers,
     redirect: 'error',

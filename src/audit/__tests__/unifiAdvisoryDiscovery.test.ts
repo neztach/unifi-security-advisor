@@ -69,9 +69,10 @@ describe('fetchOfficialSecurityFeed', () => {
       return new Response(null, { status: 304, headers: { ETag: 'W/"abc"' } });
     };
 
-    const result = await fetchOfficialSecurityFeed({ etag: 'W/"old"', fetchImpl });
+    const result = await fetchOfficialSecurityFeed({ etag: 'W/"old"', lastModified: 'Wed, 18 Nov 2026 04:32:04 GMT', fetchImpl });
     expect(result).toMatchObject({ xml: null, notModified: true, etag: 'W/"abc"' });
     expect(observedHeaders?.get('if-none-match')).toBe('W/"old"');
+    expect(observedHeaders?.get('if-modified-since')).toBe('Wed, 18 Nov 2026 04:32:04 GMT');
     expect(observedRedirect).toBe('error');
   });
 });
